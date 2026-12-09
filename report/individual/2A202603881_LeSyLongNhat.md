@@ -119,3 +119,75 @@ Một chỗ trong số liệu cho thấy **MOTA** và **IDF1 / HOTA** kể hai c
   - Eval `normal`: HOTA `0.5967 → 0.6019` (`+0.0052`), IDF1 `0.6882 → 0.6979`, IDSW `13.50 → 13.00`.
   - Eval `dense`: HOTA `0.5410 → 0.5292` (`-0.0118`), IDF1 `0.6311 → 0.6220`, IDSW `20.00 → 22.25`.
 - **Giải thích theo độ dài quãng bị che thực tế:** Trong kịch bản giờ cao điểm với `C-chosen` (`max_age = 10` bước = 1.0 s), phân bố các sự kiện đổi ID trong `results/diagnose_tuning_events.csv` (60 sự kiện) gồm `31` sự kiện `gap <= 1` (ORU không chạy vì điều kiện `gap >= 2`), `21` sự kiện `2 <= gap <= 10` (chỉ có 21 sự kiện có cơ hội nằm trong cửa sổ sống của track trước khi bị xoá), và `8` sự kiện `gap_11plus` kéo dài từ `34` tới `240` bước (3.4–24.0 s, ví dụ các quãng bị xe buýt dừng 7 s che khuất). Vì track bị xoá sau 10 bước mất dấu, ORU **không thể cứu các quãng che khuất dài** vốn là động lực thiết kế chính của OC-SORT. Trên các quãng ngắn 2–10 bước, ORU giúp giảm nhẹ IDSW ở `normal`, nhưng ở `dense` (xe máy lượn cong sát nhau) việc nội suy tuyến tính và cập nhật lại `gap` bước làm `P` co lại và lệch hướng tức thời của xe máy, dẫn tới giảm HOTA eval `dense`.
+
+
+---
+
+# Nhánh phụ · ROBOT
+
+- Thư mục: `src/robot/` (cùng MSSV `2A202603881`, seed tuning `[445851, 328158, 742347, 447405]`, seed eval `[326919, 554412, 756890, 719813]`).
+- Kiểm thử `python -m pytest -q tests`: `27 passed in 1.01s` (đủ 8 TODO và bonus `reid_lookup`).
+
+## 1. Bộ lọc · thí nghiệm A (Robot)
+
+**Dự đoán ban đầu** (`predictions.A.text`):
+> Tôi đoán trên tuning (normal), cấu hình có q lớn hơn mặc định (1.2–2.4) và r nhỏ hơn hoặc bằng mặc định (0.03–0.06) sẽ đạt HOTA cao hơn vì robot quay làm tâm box trượt ngang nhanh trong ảnh khi chưa bật CMC nên cần process noise lớn để bộ lọc theo kịp và giữ NIS gần 4.
+
+| | cấu hình | HOTA tuning | HOTA eval | NIS_mean eval |
+|---|---|---:|---:|---:|
+| mặc định | `q 0.6 · r 0.06` | 0.2959 | 0.2802 | 2.5405 |
+| chọn | `q 1.2 · r 0.015` | 0.3276 | 0.3100 | 13.0980 |
+
+- So với số chiều phép đo `4`, cấu hình chọn có `NIS_mean = 13.0980` trên eval (`12.3893` trên tuning), rất `overconfident` vì khi chưa bật CMC, cú quay của robot làm box thực tế trượt ngang hàng chục pixel, lớn hơn nhiều so với `r = 0.015·h`.
+- Hai ô cùng tỉ lệ `q / r = 80`: `q 1.2 · r 0.015` (HOTA tuning `0.3276`, NIS `12.3893`) và `q 2.4 · r 0.03` (HOTA tuning `0.3276`, NIS `3.2268`). Do `q / r` giống nhau và gate của Robot là gate **IoU** (`min_iou = 0.2`, không phụ thuộc `S`), Kalman gain và quỹ đạo HOTA gần như y hệt nhau, trong khi `S` tăng gấp 4 lần nên `NIS` giảm đúng ~4 lần (`12.3893 → 3.2268`).
+
+## 2. Liên kết · thí nghiệm B (Robot)
+
+**Dự đoán ban đầu** (`predictions.B.text`):
+> Tôi đoán trên eval (cả normal và dense), bước tăng HOTA nhiều nhất là bật bù chuyển động camera (CMC) vì mỗi khi robot quay toàn bộ box trong ảnh trượt ngang vài chục pixel làm IoU về 0 và đứt hàng loạt track, còn thêm ReID + CMC sẽ đạt HOTA cao nhất nhờ phân biệt hai người đi cắt nhau.
+
+| bậc | HOTA eval normal | IDF1 | IDSW | HOTA eval dense |
+|---|---:|---:|---:|---:|
+| `IoU · greedy · 1 tầng` | 0.2975 | 0.3480 | 148.75 | 0.2662 |
+| `IoU · Hungarian · 1 tầng` | 0.2954 | 0.3453 | 147.75 | 0.2672 |
+| `+ ByteTrack 2 tầng` | 0.3100 | 0.3555 | 159.50 | 0.2761 |
+| `+ ngoại hình (ReID)` | 0.3141 | 0.3609 | 155.25 | 0.2773 |
+| `+ bù chuyển động camera` | 0.3767 | 0.4099 | 100.25 | 0.3286 |
+| `+ ReID + CMC` | 0.3822 | 0.4177 | 91.50 | 0.3344 |
+
+- **Bậc tăng HOTA nhiều nhất:** `+ bù chuyển động camera` (CMC), tăng `+0.0626` trên eval normal (`0.3141 → 0.3767`) và `+0.0513` trên eval dense (`0.2773 → 0.3286`), giảm IDSW gần 35 % (`155.25 → 100.25` normal; `228.0 → 139.75` dense) vì `cmc_warp` dời tâm box dự đoán theo yaw odometry trước khi tính IoU, giữ được IoU không rơi xuống dưới `0.2` khi robot quay. Kết hợp `+ ReID + CMC` tiếp tục tăng HOTA lên `0.3822` (normal) và `0.3344` (dense) nhờ phân biệt hai người đi cắt nhau.
+- Hungarian chỉ chênh rất ít so với greedy (`0.2954` vs `0.2975` eval normal; `0.2672` vs `0.2662` eval dense) vì sau gate `min_iou = 0.2` phần lớn track chỉ có 0–1 ứng viên trùng khớp; `dense` không làm đổi kết luận.
+
+## 3. Vòng đời · thí nghiệm C (Robot)
+
+**Dự đoán ban đầu** (`predictions.C.text`):
+> Tôi đoán trên tuning (normal), n_init=3 cân bằng tốt để lọc ma-nơ-canh và FP thoáng qua, còn max_age vừa phải (khoảng 30 khung = 3s) sẽ giữ được ID khi người bị cột hoặc người khác che ngắn mà không sinh nhiều ghép nhầm như max_age=60.
+
+- Cấu hình chọn trên tuning là `n_init 1 · max_age 30` (HOTA tuning `0.4183`, eval `0.3933`) so với mặc định `n_init 3 · max_age 30` (HOTA tuning `0.3982`, eval `0.3822`).
+- Đánh đổi: hạ `n_init` từ `3` xuống `1` tăng `DetA` eval (`0.5629 → 0.5967`) và `MOTA` (`0.6307 → 0.6675`) nhờ ghi nhận ngay khung đầu tiên, nhưng đánh đổi bằng việc `FP` eval tăng từ `13.25` lên `37.75` và `IDSW` tăng từ `91.50` lên `102.25`, khiến `IDF1` eval ở C (`0.4141`) hơi thấp hơn ngưỡng khuyến nghị `0.42` (`WARN` của verifier) — trước khi bật ReID dài hạn ở D đẩy `IDF1` lên `0.5318`. Tăng `max_age` lên `60` làm HOTA tuning giảm nhẹ (`0.4183 → 0.4154` ở `n_init=1`) vì track trôi lâu dễ sinh lỗi, còn `max_age=5` quá ngắn khiến HOTA tụt xuống `0.3883`.
+
+## 4. Lỗi còn lại · diagnose và thí nghiệm D · Re-ID dài hạn (Robot)
+
+Bảng `diagnose` (tổng 4 seed tuning, cấu hình `C-chosen`, từ `src/robot/results/diagnose_tuning.csv`):
+
+| seed | id_changes | swap_0gap | gap_2_29 | reentry_30plus | while_turning | lookalike | lost_tracks |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `445851` | 105 | 11 | 46 | 48 | 73 | 17 | 243 |
+| `328158` | 100 | 2 | 55 | 43 | 69 | 14 | 249 |
+| `742347` | 89 | 5 | 45 | 39 | 51 | 9 | 228 |
+| `447405` | 102 | 13 | 40 | 49 | 76 | 13 | 203 |
+| **Tổng (4 seed)** | **396** | **31** | **186** | **179** | **269** | **53** | **923** |
+
+- Phần lớn lần đổi ID rơi vào **`gap_2_29` (186/396, 47.0%)** và **`reentry_30plus` (179/396, 45.2%)**, với **269/396 (67.9%)** xảy ra trong lúc robot đang quay (`while_turning`) và **53/396 (13.4%)** gắn cờ `lookalike`. Ví dụ trong `src/robot/results/diagnose_tuning_events.csv` (seed `445851`, xem bằng `src/robot/results/view_tuning0_normal.html`): tại `t = 21.9 s`, `person = 1` đổi `old_id = 18 → new_id = 41` sau `gap_frames = 138` (13.8 s, vượt `max_age = 30`) với `turning = True, lookalike = True`.
+- **Thí nghiệm D (Bonus `reid_lookup`):** Bật `configs/D-reid.json` (`{"reid_memory": 150}`), dự đoán ghi trước (`predictions.D.text`) là nhớ đặc trưng 15 s sẽ giảm IDSW và tăng IDF1/HOTA khi người quay lại khung hình (`reentry_30plus`), dù có rủi ro nhận nhầm ở cặp `lookalike`:
+
+| | HOTA tuning normal | HOTA tuning dense | HOTA eval normal | HOTA eval dense | IDF1 eval normal | IDSW eval normal |
+|---|---:|---:|---:|---:|---:|---:|
+| `C-chosen` | 0.4183 | 0.3620 | 0.3933 | 0.3478 | 0.4141 | 102.25 |
+| `reid-150` (`--final`) | 0.4805 | 0.4157 | 0.4523 | 0.4011 | 0.5318 | 79.25 |
+
+- Kết quả đúng như dự đoán: `reid_memory = 150` giúp tăng HOTA eval normal `+0.0590` (`0.3933 → 0.4523`), eval dense `+0.0533` (`0.3478 → 0.4011`), IDF1 eval normal `+0.1177` (`0.4141 → 0.5318`), giảm IDSW eval normal từ `102.25` xuống `79.25` (và dense `158.75 → 126.75`). Tuy nhiên ở các cặp người mặc giống nhau (`lookalike`), `AssPr` giảm nhẹ (`0.8211 → 0.7859` eval normal; `0.7988 → 0.7602` eval dense) vì kho thư viện đôi lúc gán nhầm ID của người cũ đã rời khung cho người mới mặc giống, nhưng mức tăng `AssRe` (`0.2742 → 0.3670` eval normal) vượt trội hoàn toàn.
+
+## So sánh hai nhánh (AV vs Robot)
+
+Thang liên kết ở thí nghiệm B tăng mạnh nhất ở **hai bước hoàn toàn khác nhau** giữa hai nhánh vì nguyên nhân làm hỏng phép ghép khác nhau ở mỗi cảnh. Ở nhánh **Robot**, tracker chạy trực tiếp trên tọa độ ảnh camera 2D: mỗi khi robot quay, toàn bộ khung hình trượt ngang vài chục pixel làm box dự đoán và box đo thực tế mất giao nhau (`IoU < 0.2`), nên bước **`+ bù chuyển động camera` (CMC)** tạo ra bước nhảy HOTA áp đảo nhất (`0.3141 → 0.3767`, `+0.0626` trên eval normal; `0.2773 → 0.3286`, `+0.0513` trên eval dense), tiếp tục được củng cố khi cộng thêm ngoại hình (`+ ReID + CMC` đạt `0.3822` normal). Trái lại, ở nhánh **AV**, phép đo LiDAR đã được chuyển sẵn sang hệ tọa độ **world** cố định (biết trước ego pose) nên không có lỗi trượt nền do camera quay; thay vào đó, nút thắt lớn nhất của liên kết là các xe bị xe buýt che một phần hoặc ở xa chỉ cho detection điểm tin cậy thấp (`0.1–0.5`), vì vậy bước **`+ ByteTrack 2 tầng`** là bước tăng HOTA mạnh nhất trên eval (`0.5442 → 0.5676`, `+0.0234` ở `normal`; `0.4738 → 0.5170`, `+0.0432` ở `dense`).

@@ -1,0 +1,12 @@
+time,command,solution_sha,outcome
+2026-12-09T12:26:41+07:00,predict A,dfbb747c2ed3,ok
+2026-12-09T12:28:14+07:00,A,dfbb747c2ed3,ok; lần 1; chọn q 1.2 · r 0.015
+2026-12-09T12:28:15+07:00,predict B,dfbb747c2ed3,ok
+2026-12-09T12:31:40+07:00,B,dfbb747c2ed3,ok; lần 1; chọn + ReID + CMC
+2026-12-09T12:31:42+07:00,predict C,dfbb747c2ed3,ok
+2026-12-09T12:33:17+07:00,C,dfbb747c2ed3,ok; lần 1; chọn n_init 1 · max_age 30
+2026-12-09T12:33:33+07:00,diagnose tuning,dfbb747c2ed3,ok; cấu hình C
+2026-12-09T12:33:37+07:00,view tuning0,dfbb747c2ed3,ok
+2026-12-09T12:33:50+07:00,predict D,dfbb747c2ed3,ok
+2026-12-09T12:34:41+07:00,D,dfbb747c2ed3,ok; tuning; reid-150
+2026-12-09T12:35:33+07:00,D --final,dfbb747c2ed3,ok; reid-150
